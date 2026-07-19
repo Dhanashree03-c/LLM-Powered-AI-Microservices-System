@@ -1,0 +1,96 @@
+version: "3.9"
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: ai-platform-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks: [ai-net]
+
+  prompt-optimization:
+    build: ./services/prompt_optimization
+    container_name: prompt-optimization
+    environment:
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - MODEL_NAME=${MODEL_NAME:-claude-sonnet-5}
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+    expose: ["8000"]
+    networks: [ai-net]
+
+  rag-service:
+    build: ./services/rag
+    container_name: rag-service
+    environment:
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - MODEL_NAME=${MODEL_NAME:-claude-sonnet-5}
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+    expose: ["8000"]
+    networks: [ai-net]
+
+  summarization:
+    build: ./services/summarization
+    container_name: summarization
+    environment:
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - MODEL_NAME=${MODEL_NAME:-claude-sonnet-5}
+      - REDIS_URL=redis://redis:6379/0
+      - CACHE_TTL_SECONDS=3600
+    depends_on:
+      redis:
+        condition: service_healthy
+    expose: ["8000"]
+    networks: [ai-net]
+
+  codegen:
+    build: ./services/codegen
+    container_name: codegen
+    environment:
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - MODEL_NAME=${MODEL_NAME:-claude-sonnet-5}
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+    expose: ["8000"]
+    networks: [ai-net]
+
+  gateway:
+    build: ./gateway
+    container_name: api-gateway
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - PROMPT_OPT_URL=http://prompt-optimization:8000
+      - RAG_URL=http://rag-service:8000
+      - SUMMARIZATION_URL=http://summarization:8000
+      - CODEGEN_URL=http://codegen:8000
+      - RATE_LIMIT_PER_MINUTE=${RATE_LIMIT_PER_MINUTE:-60}
+    ports:
+      - "8080:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      prompt-optimization:
+        condition: service_started
+      rag-service:
+        condition: service_started
+      summarization:
+        condition: service_started
+      codegen:
+        condition: service_started
+    networks: [ai-net]
+
+networks:
+  ai-net:
+    driver: bridge
